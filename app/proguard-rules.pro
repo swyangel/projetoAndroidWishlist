@@ -1,0 +1,6 @@
+-keep class com.example.listadedesejosapp.CotacaoResponse { *; }
+-keep class com.example.listadedesejosapp.MoedaInfo { *; }
+-keepattributes Signature
+-keepattributes *Annotation*
+-keep class kotlin.sequences.** { *; }
+-keep class kotlinx.coroutines.** { *; }

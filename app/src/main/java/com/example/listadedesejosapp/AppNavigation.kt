@@ -7,44 +7,63 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import java.io.Serializable
+import kotlinx.coroutines.launch
 
-data class DesejoItem(
-    val nome: String,
-    val preco: String,
-    val link: String,
-    val isComprado: Boolean = false
-) : Serializable
+private val TemaClaro = lightColorScheme(
+    primary = Color(0xFF9C2758),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFD9E3),
+    onPrimaryContainer = Color(0xFF3E001E),
+    surfaceVariant = Color(0xFFF3E4E8)
+)
+
+private val TemaEscuro = darkColorScheme(
+    primary = Color(0xFFFFB0C9),
+    onPrimary = Color(0xFF5E1133),
+    primaryContainer = Color(0xFF7B1D45),
+    onPrimaryContainer = Color(0xFFFFD9E3),
+    surfaceVariant = Color(0xFF3A2D31)
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppNavigation() {
+    val context = LocalContext.current
+    val escopo = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val sistemaEscuro = isSystemInDarkTheme()
-    var isDarkTheme by rememberSaveable { mutableStateOf(sistemaEscuro) }
+
+    val isDarkTheme by remember {
+        lerModoEscuro(context, sistemaEscuro)
+    }.collectAsState(initial = sistemaEscuro)
+
+    val dao = remember { AppDatabase.getDatabase(context).desejoDao() }
+    val listaDesejos by remember {
+        dao.listarTodos()
+    }.collectAsState(initial = emptyList())
 
     MaterialTheme(
-        colorScheme = if (isDarkTheme) darkColorScheme() else lightColorScheme()
+        colorScheme = if (isDarkTheme) TemaEscuro else TemaClaro
     ) {
         val navController = rememberNavController()
         val navBackStackEntry by navController.currentBackStackEntryAsState()
         val rotaAtual = navBackStackEntry?.destination?.route
 
-        var listaDesejos by rememberSaveable { mutableStateOf(listOf<DesejoItem>()) }
-
         Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 TopAppBar(
                     title = { Text("Minha Wishlist") },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        titleContentColor = MaterialTheme.colorScheme.primary,
+                        titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 )
             },
@@ -73,24 +92,43 @@ fun AppNavigation() {
                 composable("home") {
                     WishlistScreen(
                         listaDesejos = listaDesejos,
-                        onAdicionarItem = { novoItem -> listaDesejos = listaDesejos + novoItem },
-                        onNavigateToDetails = { index -> navController.navigate("detalhes/$index") },
-                        onToggleComprado = { index ->
-                            val listaAtualizada = listaDesejos.toMutableList()
-                            val itemAntigo = listaAtualizada[index]
-                            listaAtualizada[index] = itemAntigo.copy(isComprado = !itemAntigo.isComprado)
-                            listaDesejos = listaAtualizada
+                        onAdicionarItem = { novoItem ->
+                            escopo.launch {
+                                dao.inserir(novoItem)
+                                snackbarHostState.showSnackbar("Desejo salvo na lista!")
+                            }
+                        },
+                        onNavigateToDetails = { itemId ->
+                            navController.navigate("detalhes/$itemId")
+                        },
+                        onToggleComprado = { item ->
+                            escopo.launch {
+                                dao.atualizar(item.copy(isComprado = !item.isComprado))
+                            }
+                        },
+                        onApagarItem = { item ->
+                            escopo.launch {
+                                dao.apagar(item)
+                                val resultado = snackbarHostState.showSnackbar(
+                                    message = "\"${item.nome}\" removido",
+                                    actionLabel = "Desfazer",
+                                    duration = SnackbarDuration.Short
+                                )
+                                if (resultado == SnackbarResult.ActionPerformed) {
+                                    dao.inserir(item)
+                                }
+                            }
                         }
                     )
                 }
-                composable("detalhes/{index}") { backStackEntry ->
-                    val indexStr = backStackEntry.arguments?.getString("index") ?: "0"
-                    val index = indexStr.toIntOrNull() ?: 0
-                    val item = listaDesejos.getOrNull(index)
+                composable("detalhes/{itemId}") { backStackEntry ->
+                    val itemId = backStackEntry.arguments?.getString("itemId")?.toIntOrNull()
+                    val item = listaDesejos.find { it.id == itemId }
 
                     if (item != null) {
                         DetalhesScreen(
                             itemNome = item.nome,
+                            itemPreco = item.preco,
                             itemLink = item.link,
                             onBack = { navController.popBackStack() }
                         )
@@ -102,7 +140,9 @@ fun AppNavigation() {
                         totalDesejos = listaDesejos.size,
                         totalComprados = totalComprados,
                         isDarkTheme = isDarkTheme,
-                        onThemeChange = { isDarkTheme = it }
+                        onThemeChange = { novoValor ->
+                            escopo.launch { salvarModoEscuro(context, novoValor) }
+                        }
                     )
                 }
             }
